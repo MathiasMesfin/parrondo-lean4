@@ -1,0 +1,11 @@
+name = "parrondo_lean"
+version = "0.1.0"
+defaultTargets = ["Parrondo"]
+
+[[require]]
+name = "mathlib"
+scope = "leanprover-community"
+rev = "v4.37.1"
+
+[[lean_lib]]
+name = "Parrondo"

@@ -1,0 +1,26 @@
+# Python environments & caches
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Lean 4 / Lake build artifacts
+parrondo_lean/.lake/
+.lake/
+
+# LaTeX auxiliary / temporary build files
+paper/*.aux
+paper/*.log
+paper/*.out
+paper/*.toc
+paper/*.fls
+paper/*.fdb_latexmk
+paper/*.synctex.gz
+paper/*.bbl
+paper/*.blg
+*.aux
+*.log
+*.out
+
+# OS clutter
+.DS_Store

@@ -1,0 +1,326 @@
+\documentclass[10pt,twocolumn]{article}
+
+\usepackage[margin=0.55in,columnsep=0.22in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{listings}
+\usepackage{microtype}
+\usepackage[hidelinks]{hyperref}
+\usepackage{xcolor}
+\usepackage{enumitem}
+
+\setlist{nosep,leftmargin=1.4em}
+\setlength{\parskip}{1.5pt}
+\setlength{\textfloatsep}{6pt plus 2pt minus 2pt}
+\setlength{\floatsep}{5pt plus 2pt minus 2pt}
+\setlength{\abovecaptionskip}{3pt}
+\setlength{\belowcaptionskip}{1pt}
+
+\lstset{
+  basicstyle=\ttfamily\scriptsize,
+  columns=fullflexible,
+  breaklines=true,
+  mathescape=true,
+  frame=single,
+  rulecolor=\color{black!25},
+  backgroundcolor=\color{black!3},
+  xleftmargin=4pt,
+  xrightmargin=4pt,
+  aboveskip=4pt,
+  belowskip=4pt
+}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}[theorem]{Proposition}
+\newtheorem{remark}[theorem]{Remark}
+
+\title{\vspace{-1.6em}\textbf{Machine-Verified Parrondo's Paradox and Finite-Horizon\\Regime-Switching Bounds in Lean~4}\vspace{-0.4em}}
+\author{Mathias Mesfin\\
+  \small Independent Researcher\\
+  \small Code \& Formal Verification Repository: \url{https://github.com/MathiasMesfin/parrondo-lean4}\\
+  \small Verified artifact: Lean~4.37.1 ($\mathbb{Q}$-only) \& SymPy~1.14.0}
+\date{December 21, 2026}
+
+\begin{document}
+\maketitle
+\vspace{-0.8em}
+
+\begin{abstract}
+We present a completely machine-verified, purely rational ($\mathbb{Q}$) formalization in Lean~4 of both the classical capital-dependent Parrondo's Paradox ($X_t \bmod 3$) and a novel two-regime Markov-modulated extension lifted to a 6-state chain $(X_t, S_t) \in \{0,1,2\}\times\{0,1\}$. In the regime-switching environment $(\epsilon_0, \epsilon_1) = (\frac{1}{200}, \frac{1}{50})$ with switching rates $(q_{01}, q_{10}) = (\frac{1}{10}, \frac{1}{5})$, the paradox fails entirely in the isolated high-volatility regime ($\mu_{R_1}(\frac{1}{2}) \approx -0.01334 < 0$) yet re-emerges under stochastic regime transitions. Using SymPy, we derive the exact degree-$5$/degree-$4$ rational stationary drift $\mu(\gamma)$ and isolate the positive-drift window $\gamma \in (\gamma^*_{\min}, \gamma^*_{\max}) \approx (0.17369, 0.67021)$ via Sturm intervals, uncovering a strictly positive nonlinear coupling residual ($\approx +4.9\times 10^{-7}$ at $\gamma=\frac{1}{2}$) relative to the stationary-averaged bias proxy $\bar{\epsilon} = \frac{1}{100}$. All core asymptotic claims---including uniqueness of all three 3-state and all three 6-state stationary distributions---and the exact finite-horizon break-even bound ($N^* = 58$, with $\mathbb{E}[C_{57}-C_0] < 0 < \mathbb{E}[C_{58}-C_0]$ from worst-case state $(X_0,S_0)=(0,1)$) are verified in Lean~4 over $\mathbb{Q}$ with zero floating-point error, zero \texttt{sorry}s, and standard logical axioms only.
+\end{abstract}
+
+\noindent\textbf{Keywords:} Parrondo's paradox; Markov-modulated chains; regime switching; finite-horizon drift; formal verification; Lean~4; exact rational arithmetic.\\
+\noindent\textbf{MSC 2020:} 60J10, 68V15, 91G15. \textbf{JEL:} C63, G11.
+
+\section{Introduction and Motivation}
+Parrondo's Paradox~\cite{parrondo1996,harmer1999} demonstrates that randomly alternating between two losing games can produce a strictly winning stochastic process. In quantitative finance, this mechanism mirrors \emph{volatility pumping} and \emph{rebalancing alpha}~\cite{luenberger1998}, where periodic capital reallocation across negatively drifting or mean-reverting sleeves generates positive compound growth.
+
+Classical analyses rely on two idealizations that break down in live trading: (i)~\emph{time-homogeneous} biases $\epsilon$, ignoring volatility regime switches (calm vs.\ adversarial liquidity states), and (ii)~\emph{asymptotic} stationary limits ($N \to \infty$), ignoring finite-horizon drawdown and survival constraints from adverse starting states. Moreover, computational studies of high-order rational Markov chains typically rely on IEEE-754 floating-point arithmetic, where subtle coupling effects at the $10^{-7}$ scale are vulnerable to rounding error.
+
+This paper closes both gaps via a \emph{dual-engine exact pipeline}: SymPy computes exact rational null-space certificates, symbolic drift curves, and Sturm root-isolating intervals; Lean~4 independently kernel-checks every algebraic identity, uniqueness claim, asymptotic inequality, and finite-horizon bound strictly over $\mathbb{Q}$, avoiding $\mathbb{R}$, analysis imports, and \texttt{native\_decide}.
+
+\section{Classical Model (Baseline Formalization)}
+Let capital $C_t \in \mathbb{Z}$ evolve by $\pm 1$ per step, tracked modulo~$3$ as $X_t = C_t \bmod 3 \in \{0,1,2\}$. A win probability vector $p = (p_0, p_1, p_2) \in [0,1]^3$ induces the row-stochastic matrix
+\begin{equation}
+  P(p) = \begin{pmatrix}
+    0 & p_0 & 1-p_0 \\
+    1-p_1 & 0 & p_1 \\
+    p_2 & 1-p_2 & 0
+  \end{pmatrix},
+  \quad
+  r(p) = \begin{pmatrix} 2p_0 - 1 \\ 2p_1 - 1 \\ 2p_2 - 1 \end{pmatrix}.
+\end{equation}
+Following Harmer and Abbott~\cite{harmer1999} with $\epsilon = \frac{1}{200}$ and mixture weight $\gamma = \frac{1}{2}$:
+\begin{itemize}
+  \item \textbf{Game A:}
+    $p_A = \bigl(\tfrac{1}{2}-\epsilon,\,\tfrac{1}{2}-\epsilon,\,\tfrac{1}{2}-\epsilon\bigr)$\\
+    \hspace*{2.2em}$= \bigl(\tfrac{99}{200},\,\tfrac{99}{200},\,\tfrac{99}{200}\bigr)$.
+  \item \textbf{Game B:}
+    $p_B = \bigl(\tfrac{1}{10}-\epsilon,\,\tfrac{3}{4}-\epsilon,\,\tfrac{3}{4}-\epsilon\bigr)$\\
+    \hspace*{2.2em}$= \bigl(\tfrac{19}{200},\,\tfrac{149}{200},\,\tfrac{149}{200}\bigr)$.
+  \item \textbf{Mixture $C(\gamma)$:} $p_C(\gamma) = \gamma p_A + (1-\gamma) p_B$, satisfying\\
+    $P(p_C(\gamma)) = \gamma P(p_A) + (1-\gamma) P(p_B)$.
+\end{itemize}
+At $\epsilon = 0$, Game B is strictly fair ($\mathrm{drift}(B, 0) = 0$) while $C(\frac{1}{2})$ achieves $\mathrm{drift}(C, 0) = \frac{18}{709} > 0$. Table~\ref{tab:classical} summarizes the exact rational certificates formalized in \texttt{Parrondo/ClassicalParadox.lean}.
+
+\begin{theorem}[Classical Paradox, Lean~4 verified]
+For $\epsilon = \frac{1}{200}$ and $\gamma = \frac{1}{2}$, each matrix $P_A, P_B, P_C$ is row-stochastic, admits a unique stationary distribution $\pi_A, \pi_B, \pi_C \in \mathbb{Q}^3$ satisfying $\pi P = \pi$ and $\sum_i \pi_i = 1$, and satisfies
+\begin{align*}
+  \mathrm{drift}(\pi_A, p_A) &= -\tfrac{1}{100} < 0,\\
+  \mathrm{drift}(\pi_B, p_B) &= -\tfrac{73443}{8446300} < 0,\\
+  \mathrm{drift}(\pi_C, p_C) &= +\tfrac{223}{14200} > 0.
+\end{align*}
+\end{theorem}
+
+\begin{table}[t]
+\centering
+\caption{Exact rational stationary vectors and drifts for the classical 3-state model ($\epsilon = 1/200$, $\gamma = 1/2$).}
+\label{tab:classical}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Game & Stationary Vector $\pi \in \mathbb{Q}^3$ & Exact Drift (approx.) \\
+\midrule
+$A$ & $\bigl(\frac{1}{3},\,\frac{1}{3},\,\frac{1}{3}\bigr)$ & $-\frac{1}{100}$ ($-0.01000$) \\[3pt]
+$B$ & $\bigl(\frac{32401}{84463},\,\frac{13031}{84463},\,\frac{39031}{84463}\bigr)$ & $-\frac{73443}{8446300}$ ($-0.00870$) \\[3pt]
+$C(\frac{1}{2})$ & $\bigl(\frac{49}{142},\,\frac{433}{1704},\,\frac{683}{1704}\bigr)$ & $+\frac{223}{14200}$ ($+0.01570$) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Two-Regime Markov-Modulated Extension}
+We introduce a latent two-state Markov environment $S_t \in \{0,1\}$ representing a low-volatility regime ($S_t = 0$, $\epsilon_0 = \frac{1}{200}$) and an adversarial high-volatility regime ($S_t = 1$, $\epsilon_1 = \frac{1}{50}$), governed by
+\begin{equation}
+  Q = \begin{pmatrix} 1 - q_{01} & q_{01} \\ q_{10} & 1 - q_{10} \end{pmatrix}
+    = \begin{pmatrix} 9/10 & 1/10 \\ 1/5 & 4/5 \end{pmatrix}.
+\end{equation}
+The marginal stationary distribution of $S_t$ is $(\frac{2}{3}, \frac{1}{3})$, yielding an effective time-averaged bias $\bar{\epsilon} = \frac{2}{3}\epsilon_0 + \frac{1}{3}\epsilon_1 = \frac{1}{100}$. We lift the dynamics to the 6-state joint space $\{0,1,2\}\times\{0,1\}$ indexed by $a = 3s + i \in \mathrm{Fin}\;6$:
+\begin{equation}
+  P^{(6)}_{(i,s),\,(j,s')} = P^{(s)}_{ij} \cdot Q_{ss'}, \qquad
+  r^{(6)}_{(i,s)} = 2 p^{(s)}_i - 1.
+\end{equation}
+For $\gamma = \frac{1}{2}$, the state-wise reward vectors are
+{\footnotesize
+\begin{align*}
+  r_A^{(6)} &= \bigl(-\tfrac{1}{100},-\tfrac{1}{100},-\tfrac{1}{100},-\tfrac{1}{25},-\tfrac{1}{25},-\tfrac{1}{25}\bigr),\\
+  r_B^{(6)} &= \bigl(-\tfrac{81}{100},\tfrac{49}{100},\tfrac{49}{100},-\tfrac{21}{25},\tfrac{23}{50},\tfrac{23}{50}\bigr),\\
+  r_C^{(6)} &= \bigl(-\tfrac{41}{100},\tfrac{6}{25},\tfrac{6}{25},-\tfrac{11}{25},\tfrac{21}{100},\tfrac{21}{100}\bigr).
+\end{align*}}
+
+\begin{theorem}[Regime-Switching Asymptotic Paradox, Lean~4 verified]
+Under $(\epsilon_0,\epsilon_1,q_{01},q_{10},\gamma) = (\frac{1}{200},\frac{1}{50},\frac{1}{10},\frac{1}{5},\frac{1}{2})$, the 6-state matrices $P_A^{(6)}, P_B^{(6)}, P_C^{(6)}$ each admit a unique stationary vector $\pi_A^{(6)}, \pi_B^{(6)}, \pi_C^{(6)} \in \mathbb{Q}^6$ (Table~\ref{tab:regime6}; uniqueness formally proved for all three chains via \texttt{piA6\_unique}, \texttt{piB6\_unique}, \texttt{piC6\_unique}) and satisfy
+\begin{align*}
+  \langle \pi_A^{(6)}, r_A^{(6)} \rangle &= -\frac{1}{50} = -0.02000 < 0, \\
+  \langle \pi_B^{(6)}, r_B^{(6)} \rangle &= -\frac{128707204959}{7405434981950} \approx -0.01738 < 0, \\
+  \langle \pi_C^{(6)}, r_C^{(6)} \rangle &= +\frac{4013373373}{666486311100} \approx +0.00602 > 0.
+\end{align*}
+\end{theorem}
+
+\begin{table}[t]
+\centering
+\caption{Exact rational stationary vectors (common denominator $D$) for the 6-state regime-switching chains at $\gamma = 1/2$. Numerators are ordered $(0,0),(1,0),(2,0),(0,1),(1,1),(2,1)$.}
+\label{tab:regime6}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}l>{\raggedright\arraybackslash}p{6.0cm}@{}}
+\toprule
+Game & Exact Numerators / $D$ \\
+\midrule
+$A_6$ & $D = 9$: $[2,\,2,\,2,\,1,\,1,\,1]$ \\[3pt]
+$B_6$ & $D = 444{,}326{,}098{,}917$:\\
+      & $[113564141906,\;45741608686,\;136911648686,$\\
+      & $\phantom{[}56435057923,\;23012711108,\;68660930608]$ \\[3pt]
+$C_6$ & $D = 79{,}978{,}357{,}332$:\\
+      & $[18392943236,\;13552052701,\;21373908951,$\\
+      & $\phantom{[}9166160428,\;6790198008,\;10703094008]$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Exact Symbolic Drift Curve $\mu(\gamma)$.}
+Solving the symbolic $6\times 6$ linear system $(P_C^{(6)}(\gamma)^\top - I)\pi = 0$ with $\sum_k \pi_k = 1$ in SymPy and cancelling all pivot factors yields a compact degree-$5$/degree-$4$ rational function:
+\begin{equation}
+  \mu(\gamma) = \frac{N(\gamma)}{D(\gamma)},
+\end{equation}
+where the full factored numerator $N(\gamma) = -3\,\tilde{N}(\gamma)$ and full scaled denominator $D(\gamma) = 50\,\tilde{D}(\gamma)$ are given by
+{\small
+\begin{align*}
+  \tilde{N}(\gamma) &= 6737500000\gamma^5 - 33463937500\gamma^4\\
+            &\quad - 122556607500\gamma^3 + 489178532825\gamma^2\\
+            &\quad - 328100006390\gamma + 42902401653,\\
+  \tilde{D}(\gamma) &= 370562500\gamma^4 - 1495725000\gamma^3\\
+            &\quad - 13827057725\gamma^2 + 30937169850\gamma\\
+            &\quad + 148108699639.
+\end{align*}}
+We verify symbolically that $\mu(0) = \mathrm{drift}(B_6)$, $\mu(\frac{1}{2}) = \mathrm{drift}(C_6)$, and $\mu(1) = \mathrm{drift}(A_6)$, while the full scaled denominator satisfies $D(\gamma) = 50\,\tilde{D}(\gamma) \in [7.4054\times 10^{12},\; 8.2047\times 10^{12}]$ (strictly positive across $\gamma \in [0,1]$). Sturm root isolation on $N(\gamma)$ yields exactly two simple roots in $[0,1]$:
+\begin{align*}
+  \gamma^*_{\min} &\in \bigl[\tfrac{276}{1589},\,\tfrac{173}{996}\bigr] \approx 0.17369458,\\
+  \gamma^*_{\max} &\in \bigl[\tfrac{1010}{1507},\,\tfrac{1073}{1601}\bigr] \approx 0.67020605,
+\end{align*}
+defining the exact positive-drift interval $(\gamma^*_{\min}, \gamma^*_{\max})$. Differentiating $\mu(\gamma)$ locates a unique interior optimum at $\gamma_{\mathrm{opt}} \approx 0.40162234$, where $\mu(\gamma_{\mathrm{opt}}) \approx +0.00709340$---notably below $\gamma = \frac{1}{2}$ because tilting slightly toward the state-dependent Game~B exploits favorable capital-modulo-3 residence.
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.69\textwidth]{fig1_phase_diagram.png}
+  \caption{(a)~Stationary drift $\mu(\gamma)$ for the 6-state coupled chain versus isolated Regime~0 ($\epsilon_0 = 1/200$) and adversarial Regime~1 ($\epsilon_1 = 1/50$, always negative). The Lean~4 certified point $\gamma = 1/2$ lies cleanly inside the Sturm-isolated positive-drift window $(\gamma^*_{\min},\gamma^*_{\max}) \approx (0.17369, 0.67021)$, with unique maximum $\gamma_{\mathrm{opt}} \approx 0.40162$. (b)~Nonlinear coupling residual $\mu_{6\text{-state}}(\gamma) - \mu_{\bar{\epsilon}}(\gamma)$ relative to the stationary-averaged bias proxy $\bar{\epsilon} = 1/100$.}
+  \label{fig:phase}
+\end{figure*}
+
+\paragraph{Nonlinear Regime-Capital Coupling.}
+Figure~\ref{fig:phase}(a) reveals a striking contrast: isolated Regime~1 has strictly negative drift for \emph{every} $\gamma \in [0,1]$ ($\mu_{R_1}(\frac{1}{2}) = -\frac{9851}{738275} \approx -0.01334$), so Parrondo's Paradox collapses under sustained high volatility. Coupling via $(q_{01}, q_{10})$ restores a wide winning window spanning $\approx 49.7\%$ of the mixing simplex. More subtly, Figure~\ref{fig:phase}(b) shows that the naive mean-field proxy using $\bar{\epsilon} = \frac{1}{100}$ \emph{strictly underestimates} the true 6-state drift: at $\gamma = \frac{1}{2}$,
+\begin{align*}
+  \mu_{\text{6-state}}\!\left(\tfrac{1}{2}\right) - \mu_{\bar{\epsilon}}\!\left(\tfrac{1}{2}\right)
+  &= \frac{4013373373}{666486311100} - \frac{26673}{4429850}\\
+  &\approx +4.92 \times 10^{-7} > 0.
+\end{align*}
+This tiny positive residual (peaking near $\gamma = 0$ at $+4.8\times 10^{-6}$) arises from covariance between the modulo-$3$ occupancy and the persistent regime state; exact rational arithmetic isolates it cleanly where floating-point solvers risk masking the sign.
+
+\section{Finite-Horizon Survival Analysis}
+For a trader or risk manager deploying a regime-switching Parrondo policy with finite capital, positive asymptotic drift is insufficient if transient drawdowns occur from an unfavorable initial condition. Starting from state $z \in \{0,\dots,5\}$, the exact $N$-step cumulative expected capital change is
+\begin{equation}
+  \mathbb{E}[C_N - C_0 \mid Z_0 = z] = \sum_{k=0}^{N-1} e_z^\top \bigl(P_C^{(6)}\bigr)^k r_C^{(6)}.
+\end{equation}
+Table~\ref{tab:horizon} reports the exact break-even horizon $N^*(z) = \min\{N \ge 1 : \mathbb{E}[C_N - C_0 \mid Z_0 = z] > 0\}$ for all six initial states at $\gamma = \frac{1}{2}$. States with $X_0 \in \{1,2\}$ enjoy immediate positive step drift ($N^* = 1$). State $(0,0)$ faces a single-step penalty of $-0.41$ and breaks even at $N^* = 42$. The worst-case state is unambiguously $(X_0, S_0) = (0,1)$ (index~$3$), combining the losing modulo-$3$ trap with the adversarial high-volatility regime ($r_3 = -\frac{11}{25} = -0.44$).
+
+\begin{table}[t]
+\centering
+\caption{Exact break-even horizon $N^*$ and cumulative drift $\mathbb{E}[C_{N^*} - C_0]$ across all initial states at $\gamma = 1/2$.}
+\label{tab:horizon}
+\footnotesize
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}cccc@{}}
+\toprule
+Index $z$ & State $(X_0, S_0)$ & Break-even $N^*$ & $\mathbb{E}[C_{N^*} - C_0]$ \\
+\midrule
+0 & $(0, 0)$ & 42 & $+0.001948$ \\
+1 & $(1, 0)$ & 1  & $+0.240000$ \\
+2 & $(2, 0)$ & 1  & $+0.240000$ \\
+\textbf{3} & \textbf{(0, 1) [worst-case]} & \textbf{58} & $\mathbf{+0.000547}$ \\
+4 & $(1, 1)$ & 1  & $+0.210000$ \\
+5 & $(2, 1)$ & 1  & $+0.210000$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure*}[t]
+  \centering
+  \includegraphics[width=0.69\textwidth]{fig2_finite_horizon.png}
+  \caption{(a)~Exact $N$-step cumulative expected drift from worst-case state $(X_0,S_0)=(0,1)$ for $A_6$, $B_6$, and $C_6(\frac{1}{2})$, alongside the trajectory from $(0,0)$ for $C_6(\frac{1}{2})$. (b)~Magnified crossing around the Lean~4 kernel-certified break-even horizon $N^* = 58$, illustrating $\mathbb{E}[C_{57}-C_0] < 0 < \mathbb{E}[C_{58}-C_0]$.}
+  \label{fig:horizon}
+\end{figure*}
+
+Figure~\ref{fig:horizon}(a) displays the full $N \le 120$ trajectories. Early steps exhibit decaying period-$3$ oscillations (step~$1$: $-0.4400$, step~$2$: $+0.2160$, step~$3$: $-0.1357$, step~$4$: $+0.0841$, step~$5$: $-0.0550$) as probability mass mixes across $\mathbb{Z}/3\mathbb{Z}$ and relaxes toward the regime stationary distribution $(\frac{2}{3}, \frac{1}{3})$. By $N \approx 25$, per-step drift stabilizes near $+0.00602$, steadily climbing out of the initial deficit until crossing zero between $N=57$ and $N=58$ (Figure~\ref{fig:horizon}(b)).
+
+\paragraph{Scaled-Integer Proof Isomorphism in Lean~4.}
+Direct rational evaluation of $(P_C^{(6)})^{58}$ inside Lean's kernel would incur repeated GCD normalizations over denominators approaching $2000^{58} \approx 2.9 \times 10^{191}$. To keep kernel checking fast and axiom-free, \texttt{Parrondo/RegimeBounds.lean} defines:
+\begin{enumerate}
+  \item A natural recursive specification \texttt{stepQ} over $\mathrm{Fin}\;6 \to \mathbb{Q}$ tracking $(e_3^\top P^n, \sum_{k=0}^{n-1} e_3^\top P^k r)$.
+  \item A tuple-based exact integer mirror \texttt{stepInt} scaled by $D_P = 2000$ and $D_r = 100$ with update $S_{n+1} = 2000\,(S_n + \langle V_n, r_{\mathbb{Z}}\rangle)$.
+  \item An inductive algebraic equivalence lemma \texttt{stepQ\_eq\_stepInt} proving for every $n \in \mathbb{N}$:
+  \[
+    (\mathrm{stepQ}\;n)_2 = \frac{(\mathrm{stepInt}\;n)_2}{100 \cdot 2000^n}.
+  \]
+\end{enumerate}
+Because $100 \cdot 2000^n > 0$, verifying exact signs reduces to two pure integer inequalities checked by Lean's kernel via \texttt{decide} (with no \texttt{native\_decide} compiler trust).
+
+\begin{theorem}[Finite-Horizon Survival, Lean~4 verified]
+For $C_6(\frac{1}{2})$ initialized at worst-case state $3 = (X_0=0, S_0=1)$,
+\[
+  \mathbb{E}[C_{57} - C_0] < 0 \quad \land \quad \mathbb{E}[C_{58} - C_0] > 0.
+\]
+Specifically, $\mathbb{E}[C_{57}-C_0] \approx -0.00547432$ and $\mathbb{E}[C_{58}-C_0] \approx +0.00054737$, certifying $N^* = 58$ as the exact break-even horizon.
+\end{theorem}
+
+\section{Formal Verification Architecture and Audit}
+The Lean~4 project (\texttt{parrondo\_lean}, pinned to \texttt{leanprover/lean4:v4.37.1} and \texttt{mathlib4~v4.37.1}) uses Lean's module system (\texttt{module} + \texttt{@[expose] public section}) and restricts imports strictly to \texttt{Mathlib.Data.Rat.Defs}, \texttt{NormNum}, \texttt{Ring}, and \texttt{Linarith}. No real numbers ($\mathbb{R}$), measure theory, limits, \texttt{sorry}, \texttt{admit}, custom \texttt{axiom}, or \texttt{native\_decide} appear anywhere in the codebase.
+
+\begin{table}[t]
+\centering
+\caption{Lean~4 module layout and verification audit summary.}
+\label{tab:audit}
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{2.75cm}r>{\raggedright\arraybackslash}p{3.45cm}@{}}
+\toprule
+File & Lines & Key Theorems / Definitions \\
+\midrule
+\texttt{Parrondo.lean} & 5 & Root library module \\[2pt]
+\texttt{Parrondo/Defs.lean} & 95 & \texttt{mod3Matrix}, \texttt{mixMat}, \texttt{isStochastic\_mod3Matrix} \\[2pt]
+\texttt{Parrondo/\newline ClassicalParadox.lean} & 118 & \texttt{classical\_parrondo\_paradox}, \texttt{piA/B/C\_unique} \\[2pt]
+\texttt{Parrondo/\newline RegimeBounds.lean} & 160 & \texttt{regime\_asymptotic\_paradox}, \texttt{piA6/B6/C6\_unique}, \texttt{finite\_horizon\_survival} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Table~\ref{tab:audit} summarizes the compact 378-line formalization. All builds complete cleanly via \texttt{lake build} with zero errors and zero warnings. Below is the exact Lean~4 statement and kernel proof of the two main Stage~B theorems:
+\noindent\begin{minipage}{\columnwidth}
+\begin{lstlisting}
+theorem regime_asymptotic_paradox :
+    dot6 piA6 rA6 < 0 $\land$ dot6 piB6 rB6 < 0 $\land$
+    dot6 piC6 rC6 > 0 := by
+  rw [drift_A6_eq, drift_B6_eq, drift_C6_eq]
+  norm_num
+
+set_option maxRecDepth 20000 in
+theorem finite_horizon_survival :
+    (stepQ PC6 rC6 57).2 < 0 $\land$
+    (stepQ PC6 rC6 58).2 > 0 := by
+  rw [(stepQ_eq_stepInt 57).2,
+      (stepQ_eq_stepInt 58).2]
+  have h57 : (stepInt 57).2 < 0 := by decide
+  have h58 : (stepInt 58).2 > 0 := by decide
+  exact $\langle$by rw [div_eq_mul_inv]
+            exact mul_neg_of_neg_of_pos
+              (by exact_mod_cast h57) (by norm_num),
+         by rw [div_eq_mul_inv]
+            exact mul_pos
+              (by exact_mod_cast h58) (by norm_num)$\rangle$
+\end{lstlisting}
+\end{minipage}
+
+\paragraph{Axiom Audit.}
+Running \texttt{\#print axioms} on \texttt{classical\_parrondo\_paradox}, \texttt{regime\_asymptotic\_paradox}, \texttt{piA6\_stationary}, \texttt{piB6\_stationary}, \texttt{piC6\_stationary}, \texttt{piA6\_unique}, \texttt{piB6\_unique}, \texttt{piC6\_unique}, and \texttt{finite\_horizon\_survival} confirms dependence solely on Lean's three standard logical axioms: \texttt{[propext, Classical.choice, Quot.sound]}.
+
+\paragraph{Reproducibility.}
+All certificates, plots, and the \texttt{parrondo\_lean/} formal artifact are archived at \url{https://github.com/MathiasMesfin/parrondo-lean4} and reproduce end-to-end from four commands: (i)~\texttt{python compute\_classical.py} (Stage~A certificates), (ii)~\texttt{python compute\_regime.py} (Stage~B symbolic $\mu(\gamma)$, Sturm roots, and exact horizon table), (iii)~\texttt{python make\_figures.py} (Figures~\ref{fig:phase}--\ref{fig:horizon}), and (iv)~\texttt{lake build} inside \texttt{parrondo\_lean/} (full kernel verification). AI-assisted tooling was used for Lean~4 proof scripting and \LaTeX\ typesetting, while all mathematical results were machine-checked by the Lean~4.37.1 kernel.
+
+\section{Limitations and Future Work}
+Three extensions are natural next steps: (1)~lifting the \emph{parametric} rational drift formula $\mu(\gamma)$ directly into Lean~4 to kernel-verify the Sturm sign-change certificates at $\gamma^*_{\min}$ and $\gamma^*_{\max}$ without fixing $\gamma = \frac{1}{2}$; (2)~computing exact absorption/ruin probabilities $\mathbb{P}(\inf_{t \le N} C_t \le -B)$ under finite bankroll barriers $B$, complementing the expected-drift break-even horizon $N^*$; and (3)~extending the hidden environment to $K \ge 3$ volatility regimes or history-dependent Parrondo rules~\cite{pyke2003} with transaction costs.
+
+\section{Conclusion}
+We have demonstrated that combining symbolic pre-computation (SymPy) with lightweight rational proof certificates in Lean~4 yields fast, zero-error, axiom-clean formal verification for both classical and Markov-modulated Parrondo games. Even when an adversarial high-volatility regime destroys the paradox in isolation, Markovian regime switching restores a broad winning window $\gamma \in (0.17369, 0.67021)$ with strictly positive nonlinear coupling residual over the mean-field bias proxy, and recovers positive expected capital from the worst-case initial state $(0,1)$ within an exact, kernel-certified horizon of $N^* = 58$ steps.
+
+\begin{thebibliography}{9}\setlength{\itemsep}{1pt}\setlength{\parskip}{0pt}
+\footnotesize
+\bibitem{parrondo1996} J.~M.~R. Parrondo, ``How to cheat a bad mathematician,'' \emph{EEC HC\&M Network Workshop on Complexity and Chaos}, Torino, 1996.
+\bibitem{harmer1999} G.~P. Harmer and D.~Abbott, ``Parrondo's paradox,'' \emph{Statistical Science}, 14(2):206--213, 1999.
+\bibitem{pyke2003} R.~Pyke, ``On random walks and diffusions related to Parrondo's games,'' \emph{IMS Lecture Notes--Monograph Series}, 42:185--216, 2003.
+\bibitem{luenberger1998} D.~G. Luenberger, \emph{Investment Science}, Oxford University Press, 1998.
+\bibitem{demoura2021} L.~de~Moura and S.~Ullrich, ``The Lean~4 theorem prover and programming language,'' \emph{CADE-28}, LNCS 12699, pp.~625--635, 2021.
+\bibitem{mathlib2020} The mathlib Community, ``The Lean mathematical library,'' \emph{CPP~2020}, pp.~367--381, 2020.
+\end{thebibliography}
+
+\end{document}
